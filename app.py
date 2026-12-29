@@ -13,7 +13,16 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "pipeline"))
 from preprocess import clean_text
 
 app = Flask(__name__)
-CORS(app)
+_allowed_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+CORS(app, origins=_allowed_origins)
+
+
+@app.after_request
+def add_security_headers(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return resp
 
 # Rate limiter: max 100 requests per minute per IP
 limiter = Limiter(
@@ -137,4 +146,4 @@ def health():
     })
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", 5000)), debug=os.getenv("FLASK_DEBUG", "false").lower() == "true")
