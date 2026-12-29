@@ -56,37 +56,72 @@ load_artifacts()
 def index():
     return render_template("index.html")
 
-@app.route("/predict", methods=["POST"])
-@limiter.limit("100 per minute")
-def predict():
-    start_time = time.time()
-    data = request.get_json() or {}
-    message = data.get("message", "").strip()
-
-    if not message:
-        return jsonify({"error": "Message field is required."}), 400
-
-    if not vectorizer or not model:
-        return jsonify({"error": "Model not loaded. Please train the pipeline first."}), 503
-
-    # Pipeline transform & prediction
+def _score_message(message: str):
     cleaned = clean_text(message)
     features = vectorizer.transform([cleaned])
     probabilities = model.predict_proba(features)[0]
-    
-    # 0 = Ham, 1 = Spam
     spam_prob = float(probabilities[1])
     is_spam = spam_prob >= 0.50
     confidence = spam_prob if is_spam else float(probabilities[0])
-    latency_ms = round((time.time() - start_time) * 1000, 2)
 
-    return jsonify({
+    # Token-level explainability from MultinomialNB log probabilities
+    top_tokens = []
+    if hasattr(model, "feature_log_prob_") and hasattr(vectorizer, "get_feature_names_out"):
+        names = vectorizer.get_feature_names_out()
+        nz_cols = features.nonzero()[1]
+        log_diff = model.feature_log_prob_[1] - model.feature_log_prob_[0]
+        scored_toks = [
+            {"token": str(names[c]), "spam_log_odds": round(float(log_diff[c] * features[0, c]), 4)}
+            for c in nz_cols
+        ]
+        scored_toks.sort(key=lambda x: abs(x["spam_log_odds"]), reverse=True)
+        top_tokens = scored_toks[:5]
+
+    return {
         "message": message,
         "prediction": "SPAM" if is_spam else "HAM",
         "is_spam": is_spam,
         "confidence_percentage": round(confidence * 100, 2),
         "spam_probability": round(spam_prob, 4),
-        "latency_ms": latency_ms
+        "top_tokens": top_tokens,
+    }
+
+
+@app.route("/predict", methods=["POST"])
+@limiter.limit("100 per minute")
+def predict():
+    start_time = time.perf_counter()
+    data = request.get_json() or {}
+    message = str(data.get("message", "")).strip()
+
+    if not message:
+        return jsonify({"error": "Message field is required."}), 400
+    if len(message) > 5000:
+        return jsonify({"error": "Message exceeds 5000 character limit."}), 400
+    if not vectorizer or not model:
+        return jsonify({"error": "Model not loaded. Please train the pipeline first."}), 503
+
+    result = _score_message(message)
+    result["latency_ms"] = round((time.perf_counter() - start_time) * 1000, 2)
+    return jsonify(result)
+
+
+@app.route("/predict/batch", methods=["POST"])
+@limiter.limit("30 per minute")
+def predict_batch():
+    start_time = time.perf_counter()
+    data = request.get_json() or {}
+    messages = data.get("messages", [])
+    if not isinstance(messages, list) or not messages or len(messages) > 50:
+        return jsonify({"error": "Provide a non-empty 'messages' array (max 50 items)."}), 400
+    if not vectorizer or not model:
+        return jsonify({"error": "Model not loaded. Please train the pipeline first."}), 503
+
+    results = [_score_message(str(m).strip()[:5000]) for m in messages if str(m).strip()]
+    return jsonify({
+        "count": len(results),
+        "results": results,
+        "latency_ms": round((time.perf_counter() - start_time) * 1000, 2),
     })
 
 @app.route("/metrics", methods=["GET"])
