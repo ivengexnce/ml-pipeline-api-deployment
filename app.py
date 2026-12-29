@@ -16,6 +16,14 @@ app = Flask(__name__)
 _allowed_origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
 CORS(app, origins=_allowed_origins)
 
+
+@app.after_request
+def add_security_headers(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return resp
+
 # Rate limiter: max 100 requests per minute per IP
 limiter = Limiter(
     get_remote_address,

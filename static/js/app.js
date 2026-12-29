@@ -63,10 +63,14 @@ form.addEventListener('submit', async (e) => {
   }
 });
 
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+}
+
 function renderHistory() {
   historyBody.innerHTML = history.slice(0, 10).map(item => `
     <tr>
-      <td class="p-3">${item.snippet}</td>
+      <td class="p-3">${escapeHtml(item.snippet)}</td>
       <td class="p-3">
         <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${item.is_spam ? 'bg-rose-950 text-rose-400' : 'bg-emerald-950 text-emerald-400'}">
           ${item.prediction}
